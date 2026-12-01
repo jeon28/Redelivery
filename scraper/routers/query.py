@@ -28,7 +28,7 @@ class ContainerResult(BaseModel):
     completed_date: Optional[str] = None
     depot: Optional[str] = None
     booking_ref: Optional[str] = None
-    over_caps: Optional[int] = None
+    over_caps: Optional[int | str] = None   # FLOR 은 "잔여/전체" 문자열
     close_date: Optional[str] = None
     reason: Optional[str] = None
 

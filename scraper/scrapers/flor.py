@@ -583,7 +583,7 @@ class FlorScraper(BaseScraper):
                         results[unit] = {
                             **self._error_row(unit, ""),
                             "available": True, "status": "available",
-                            "depot": depot_cd, "over_caps": cap.get("remaining"),
+                            "depot": depot_cd, "over_caps": cap.get("label"),
                             "reason": "발급 가능 (점검 모드 — 미발급)"
                                       + (f" · {cap['text']}" if cap.get("text") else ""),
                         }
@@ -626,6 +626,7 @@ class FlorScraper(BaseScraper):
                 continue
             out[unit] = {
                 "remaining": remaining,
+                "label": f"{remaining}/{cap}",   # Over Caps 칸 표기: 잔여/전체
                 "text": f"잔여 CAP {remaining}/{cap} ({contract})",
             }
         return out
@@ -671,7 +672,7 @@ class FlorScraper(BaseScraper):
                     "completed_date": None,
                     "depot": order.get("depotCd") or depot_cd,
                     "booking_ref": ref,
-                    "over_caps": cap.get("remaining"),
+                    "over_caps": cap.get("label"),
                     "close_date": None,     # _fill_expiry 에서 채움
                     "reason": cap.get("text"),
                 }

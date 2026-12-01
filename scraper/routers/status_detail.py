@@ -16,7 +16,7 @@ class StatusDetailResult(BaseModel):
     available: bool
     depot: Optional[str] = None
     booking_ref: Optional[str] = None
-    over_caps: Optional[int] = None
+    over_caps: Optional[int | str] = None
     close_date: Optional[str] = None
     reason: Optional[str] = None
     status: Optional[str] = None

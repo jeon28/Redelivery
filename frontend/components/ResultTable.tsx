@@ -6,7 +6,7 @@ export interface QueryResult {
   available: boolean
   depot: string | null
   booking_ref: string | null
-  over_caps: number | null
+  over_caps: number | string | null
   close_date: string | null
   reason: string | null
   status?: string | null
