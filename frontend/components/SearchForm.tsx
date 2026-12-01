@@ -18,6 +18,7 @@ import {
   loadDepotHistory,
   saveDepotHistory,
   depotHistoryKey,
+  confirmFlorOtherPrefix,
 } from '@/lib/lessors'
 
 // ─────────────────────────────────────────────────────────────
@@ -156,6 +157,8 @@ export default function SearchForm({ office }: { office: string }) {
       setError('컨테이너 번호를 입력하세요.')
       return
     }
+    // FLOR: 표준 prefix 가 아닌 번호가 있으면 진행 여부를 먼저 묻는다.
+    const allowOtherPrefix = isFlor ? confirmFlorOtherPrefix(containers.map((c) => c.container_no)) : false
     setLoading(true)
     setError('')
     setResults(null)
@@ -169,6 +172,7 @@ export default function SearchForm({ office }: { office: string }) {
           region,
           containers: containers.map((c) => c.container_no),
           depot: isFlor ? depotLabel : undefined,
+          allow_other_prefix: allowOtherPrefix,
         }),
       })
       const data = await res.json()

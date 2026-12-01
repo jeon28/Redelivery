@@ -254,3 +254,32 @@ export function saveDepotHistory(key: string, label: string) {
 export function depotHistoryKey(company: string, lessor: string, region: string): string {
   return `${company}|${lessor}|${region}`
 }
+
+// FLOR(Florens) 표준 컨테이너 prefix. 드물게 다른 prefix 의 Florens 장비도 있어
+// 무조건 차단하지 않고, 조회 전에 사용자에게 진행 여부를 묻는다.
+export const FLOR_PREFIXES = ['DFSU', 'FSCU', 'FCIU', 'FBLU']
+
+// 표준 prefix 가 아닌 번호가 있으면 확인 창을 띄운다.
+// 반환값 = 백엔드에 보낼 allow_other_prefix.
+//  true  → 해당 번호도 Florens 에 그대로 조회
+//  false → 해당 번호는 '넘버오류' 로 표시 (표준 prefix 번호는 그대로 조회)
+export function confirmFlorOtherPrefix(containerNos: string[]): boolean {
+  if (typeof window === 'undefined') return false
+  const others = Array.from(
+    new Set(
+      containerNos
+        .map((c) => c.replace(/[\s-]/g, '').toUpperCase())
+        .filter((c) => /^[A-Z]{4}\d{6,7}$/.test(c))
+        .filter((c) => !FLOR_PREFIXES.some((p) => c.startsWith(p)))
+    )
+  )
+  if (others.length === 0) return false
+  const shown = others.slice(0, 10).join(', ')
+  const more = others.length > 10 ? ` 외 ${others.length - 10}건` : ''
+  return window.confirm(
+    `Florens 표준 prefix(${FLOR_PREFIXES.join('/')})가 아닌 번호가 ${others.length}건 있습니다.\n\n` +
+      `${shown}${more}\n\n` +
+      `이 번호도 그대로 조회(반납 신청)할까요?\n` +
+      `[확인] 포함해서 진행   [취소] 해당 번호만 넘버오류 처리`
+  )
+}

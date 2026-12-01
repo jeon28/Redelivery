@@ -3,6 +3,100 @@
 > 분석일: 2026-05-14
 > 분석 방식: Playwright 직접 조사
 > 상태: 1차 분석 — 신규 신청 폼 세부와 발급 흐름은 추가 검증 필요
+>
+> ⚠️ **2026-12-01 사이트 전면 개편 확인.** 아래 §0 이 현행 구조이며, §1 이후(Element UI 기준)는 **개편 전 기록**이다. 값 형식(반납번호·Port/Depot 코드·Contract)은 여전히 유효하나 DOM·URL·흐름은 §0 을 따른다.
+
+---
+
+## 0. 2026-12-01 개편 후 현행 구조 (실 발급 검증 완료)
+
+> 검증: HA / `DFSU7713645`, `FCIU7011645` / INCHON / KRINC04 → **`PPT07196`** 발급 (Open). Playwright 직접 조사.
+
+### 0-1. 한눈에 보는 변경점
+
+| 항목 | 개편 전 | 개편 후 |
+|------|--------|--------|
+| Redelivery URL | `/func/redelivery#/` | **`/official-pc/redelivery#/`** (옛 URL 은 여기로 리다이렉트) |
+| UI 프레임워크 | Element UI (`el-*`) | **Ant Design Vue (`ant-*`)** — 기존 셀렉터 전부 무효 |
+| 백엔드 | `/func/redelivery/order/list` (GET, 쿠키) | **`/official-api/api/v0/redelivery/*` (POST JSON, Authorization 헤더)** |
+| Step 2 | textarea → Next | textarea → **`Add to list`** → Next (최대 300대, 구분자 `,` `;` 공백 줄바꿈) |
+| Step 3 | 거부/유효 행 혼합 테이블 | **`Successful(n)` / `Failed(n)` 탭** + 계약별 CAP 카드 |
+| Confirm 결과 | 번호 미노출, 수 분 뒤 Status 반영 | **즉시 번호 표시** (`Preclear Order / Depot Code / Unit List` 표) + Status 탭 즉시 조회됨 |
+| Status 검색 | Search By 라디오 (Redelivery No. / Unit No. / Advanced) | 라디오 없음. **Redelivery No. · Unit No. · Status · Port · Order Date 필드가 한 줄에 나란히** |
+| Status 상세 | `+` 행 펼침 | **`View` 링크 → 모달** (Unit 목록 + `Void Order` 버튼) |
+| Customer ID | 라디오 (HA 는 1개라 숨김) | **태그(`span.ctag`) 2개 표시: `HALINE`, `HEUNG`** — 선택 위젯 아님, 조작 불필요 |
+
+### 0-2. 로그인
+
+- URL 동일: `/official-pc/login#/`. ID/PW 입력 + 슬라이더 드래그(`.slider-button`/`.slider-track`, 기존 로직 그대로 통과). 문구가 **"Slide to Sign in"** 으로 바뀜.
+- XHR: `GET /official-api/api/v0/public/rsa-pub-key` → `POST /auth/login` (비밀번호 RSA 암호화) → `POST /auth/user-info`. 로그인 후 `/user/home`.
+- 비밀번호 오류 시 폼 아래 `Incorrect account or password.` 표시 (URL 은 `/login` 유지).
+- **인증 토큰**: `localStorage['unimportanceToken_str']` (408자) 를 API 요청의 `Authorization` 헤더로 전송. 쿠키만으로 API 호출 시 `401 用户未登录` (실측). `session` 쿠키 만료는 로그인 후 약 2시간.
+- Playwright `storage_state` 는 localStorage 를 포함하므로 기존 세션 복원 방식 유지 가능.
+
+### 0-3. Apply Redelivery 위저드 (Ant Design)
+
+| 단계 | 조작 | 셀렉터/비고 |
+|------|------|-----------|
+| Step 1 | Port, Depot 선택 → Next | `.ant-select` 0번=Port, 1번=Depot. `.ant-select-selector` 클릭 → 검색어 타이핑(`INCHON`, `KRINC04`) → `.ant-select-item-option` 클릭. **옵션은 가상 스크롤**이라 타이핑 필터 필수. Next 는 둘 다 선택 전 disabled |
+| Step 2 | 번호 입력 → `Add to list` → Next | `textarea.ant-input.ta`. Add 후 "Total N results" 목록 표시, 그 전엔 Next disabled |
+| Step 3 | 검증 결과 확인 → `Confirm Redelivery Order` | `Successful(n)` / `Failed(n)`. 성공표 컬럼: `Unit No. / Lease Contract / Equip. Type / Action(Remove)`. 버튼: `Prev`, `Download Excel`, `Confirm Redelivery Order` |
+| 완료 | — | "Your redelivery order has been submitted successfully." + 표 `Preclear Order / Depot Code / Unit List`, 버튼 `Create a New Apply`. 확인 모달 없음 |
+
+- 스텝 표시는 `.ant-steps-item-container` (제목 `Step 1: Select Depot` / `Step 2: Enter Unit Numbers` / `Step 3: Completed`).
+- 탭은 `.tab-item` (`Apply Redelivery` / `Redelivery Status`), 활성은 `.tab-item.active`.
+- 인천 Depot 옵션(HA): `KRINC04 SeungJin`, `KRINC06 Dong Ju World Container`, `KRINC08 The Logis New Port CY`.
+
+### 0-4. API (모두 `POST https://www.florens.com/official-api/api/v0/redelivery/...`, JSON, 응답 `{code:0, success:true, data, msg}`)
+
+| 엔드포인트 | 요청 | 응답 `data` 요지 | 발급 여부 |
+|-----------|------|-----------------|---------|
+| `port/options` | — | Port 목록 | 조회 |
+| `depot/options` | `{portCd, currentPage, pageSize}` | `list[{depotCd, name, portCd}]` | 조회 |
+| `unit-valid-format` | `{depotCd, portCd, units[]}` | `[{unitId, formatUnitId, success, msg}]` (Add to list 시) | 조회 |
+| `check-units` | `{depotCd, portCd, portName, depotName, units[]}` | `custId, contracts[{leaseContractNum, equip, cap, openRedlvryCap, openCap, ...}], successUnits[{unitId, leaseContractNum, equip, info}], failUnits[]` + 최상위 **`requestId`** (Step 2 → 3 Next 시) | 조회 (사전 검증) |
+| **`confirm`** | **`{requestId}`** | `[{orderRef, orderStatus:"O", depotCd, unitList[{unitId, contractNum}]}]` | **⚠ 실 발급** |
+| `query-order-list` | `{orderRef, unitId, currentPage, pageSize}` | `list[{orderRef, orderStatus, contractNum, orderDate, equip, orderQty, moveQty, balQty, expiryDate, depotName, portCd, ...}]` | 조회 |
+| `query-order-detail` | `{orderRef, contractNum, equip}` | `{orderRef, allowToVoid, unitList[{unitId, equip, moveDate, ofhDate, isAllowDelete}]}` | 조회 |
+
+- `confirm` 은 `check-units` 가 준 `requestId` 만 받는다 (Step 3 "5분 내 제출" 제약의 실체로 추정).
+- **브라우저 없이 직접 호출 가능 (실측)**: `Authorization: <토큰>` 헤더만 있으면 쿠키 없이도 200. 토큰은 JWT(접두어 `Bearer` 없음), `exp` 는 발급 후 약 2시간. 건당 응답 약 0.3초.
+- `check-units` 의 `portName` / `depotName` 은 생략해도 동작.
+- `port/options` 는 `{currentPage, pageSize}` 로 페이지 조회 (HA 167개, 한국은 `KRINC` INCHON / `KRPUS` PUSAN / `KRSEL` SEOUL).
+- **`failUnits` 항목**: `{unitId, leaseContractNum, equip, msgCode, info}`. 확인된 코드:
+
+| msgCode | info (원문) | 의미 |
+|---------|------------|------|
+| `E02` | `The container does not exist.` | 없는 번호 (`unit-valid-format` 도 같은 문구. 형식 오류는 `The container number is incorrect in terms of length or format.`) |
+| `E06` | `The unit is on-hired by <CUST>. Please apply Redelivery of this unit in separate preclear.` | **한 요청에 고객(custId)이 다른 유닛이 섞임.** 요청의 custId 는 유닛에서 자동 결정되며, 다른 고객 유닛은 E06 으로 밀려남 → 해당 유닛만 따로 재검증 필요 |
+| `E11` | `Unit has been already precleared ( Redelivery number: PPT07196, Order Date: 2026-12-01, Depot Code: KRINC04 )` | 이미 Open 반납번호 있음 (중복 발급 차단) |
+| `E14` | `The equipment type cannot be precleared at the chosen location according to the terms of the contract. ...` | 계약상 해당 장소 반납 불가 |
+
+- 관찰: 과거 HA 반납 이력이 있는 `DFSU7591613` 은 현재 타 고객 계약(`ML-EMIRATE-11`)으로 조회됨 → **Closed 이력만으로 "우리 컨테이너" 라고 단정 불가**, 현재 가용 여부는 `check-units` 로만 판정.
+- **`query-order-list` 가 `expiryDate`, `depotName` 을 바로 반환** → 유효기간·Depot 확인에 상세 펼침이 필요 없음. 상세(`query-order-detail`)는 Off Hire Date(`ofhDate`) 가 필요할 때만.
+
+### 0-5. 실 발급 결과 (2026-12-01)
+
+| 항목 | 값 |
+|------|-----|
+| 반납번호 | `PPT07196` — **서로 다른 계약의 2대가 번호 1개로 묶임** |
+| Depot | `KRINC04` |
+| DFSU7713645 | Contract `DF-HNGA20010`, D4H, CAP 8 / Open CAP 6 |
+| FCIU7011645 | Contract `LT-HEUNG-12`, D4H, CAP 3 / Open CAP 1 |
+| Status 탭 | 발급 직후 `PPT07196 / Open / 2026-12-01 / Order 1 · MOV 0 · BAL 1`, `expiryDate 2027-01-30` (발급일 +60일) |
+
+- Status 목록은 **(반납번호 × 계약 × 장비타입)** 단위로 행이 나뉜다. Unit No. 검색 시 해당 유닛의 계약 행만 나온다.
+- Equip Type: 목록은 코드(`D4H`), 상세 모달은 풀네임(`40' Dry High Cube`).
+- Contract 신규 형식 `LT-HEUNG-<번호>` 확인 (기존 `LT-HALINE-<번호>`, `DF-HNGA<5자리>` 와 병존).
+
+### 0-6. 취소 경로
+
+- Status → `View` 모달에 **`Void Order`** 버튼 (`allowToVoid: "Y"`), 유닛별 `isAllowDelete: "Y"`. **클릭 미검증** — 취소 자동화 시 별도 분석 필요.
+
+### 0-7. 기존 스크래퍼(`flor.py`) 영향
+
+- `el-*` 셀렉터 의존 전 구간(탭 전환, Search By 라디오, Unit Number placeholder, el-select, 스텝 판정, `+` 펼침, Step3 파싱) 이 동작하지 않음 → 개편 대응 필요. 계획: `PLAN_site_revamp_202612.html`.
+- `REDELIV_URL` 은 리다이렉트로 당분간 동작하나 새 URL 로 교체 권장.
 
 ---
 

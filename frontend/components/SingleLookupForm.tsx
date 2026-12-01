@@ -20,6 +20,7 @@ import {
   loadDepotHistory,
   saveDepotHistory,
   depotHistoryKey,
+  confirmFlorOtherPrefix,
 } from '@/lib/lessors'
 
 // ─────────────────────────────────────────────────────────────
@@ -187,6 +188,8 @@ export default function SingleLookupForm({ office }: { office: string }) {
 
   async function handleQuery() {
     if (!formatOk || !lessor) return
+    // FLOR: 표준 prefix 가 아닌 번호가 있으면 진행 여부를 먼저 묻는다.
+    const allowOtherPrefix = isFlor ? confirmFlorOtherPrefix([containerNo]) : false
     setLoading(true)
     setError('')
     setResults(null)
@@ -200,6 +203,7 @@ export default function SingleLookupForm({ office }: { office: string }) {
           region,
           containers: [containerNo],
           depot: isFlor ? depotLabel : undefined,
+          allow_other_prefix: allowOtherPrefix,
         }),
       })
       const data = await res.json()

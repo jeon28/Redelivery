@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FLOR 사이트 개편 대응 계획 (API 직접 호출)</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#1c2430; --sub:#5b6675; --line:#dfe4ea; --bg:#f6f7f9; --card:#fff; --accent:#1d5fbf; --warn:#b45309; --ok:#15803d; --bad:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:'Noto Sans KR',sans-serif; line-height:1.65; font-size:15px; }
+  main { max-width: 940px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 15.5px; margin: 20px 0 8px; }
+  .meta { color: var(--sub); font-size: 13.5px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+  .lead { border-left: 4px solid var(--accent); }
+  .warnbox { border-left: 4px solid var(--warn); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--card); }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f5; font-weight: 500; white-space: nowrap; }
+  code { background: #eceff3; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: #1c2430; color: #e6ebf2; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; font-weight:500; white-space:nowrap; }
+  .t-ok { background:#dcfce7; color:var(--ok); } .t-warn { background:#fef3c7; color:var(--warn); } .t-bad { background:#fee2e2; color:var(--bad); } .t-info { background:#dbeafe; color:var(--accent); }
+  ol, ul { padding-left: 22px; margin: 6px 0; }
+  li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>FLOR 사이트 개편 대응 계획</h1>
+<div class="meta">방향 B — API 직접 호출 · 작성 2026-12-01 · 대상 <code>scraper/scrapers/flor.py</code> · 근거 <code>FLOR/ANALYSIS.md</code> §0</div>
+
+<div class="card lead">
+  <b>요약.</b> Florens 가 화면(Ant Design)과 백엔드(JSON API)를 전면 교체해 현재 <code>flor.py</code> 는 동작하지 않습니다.
+  화면 조작을 버리고 <b>로그인만 브라우저로, 조회·검증·발급은 API 로</b> 호출하도록 다시 작성합니다.
+  응답 형식은 그대로 두므로 <b>프론트엔드는 수정하지 않습니다.</b>
+  세션이 살아 있는 동안에는 브라우저를 띄우지 않아 조회가 수 초 안에 끝날 것으로 예상합니다.
+</div>
+
+<h2>1. 목표</h2>
+<ul>
+  <li>개편된 Florens 에서 FLOR 조회(=발급)와 Status 조회를 다시 동작시킨다.</li>
+  <li>기존 동작 정책 유지: <b>조회 = 실 발급</b>(검증 통과 유닛 자동 Confirm), 이미 Open 번호가 있으면 재발급하지 않음.</li>
+  <li><code>/query</code>, <code>/status-detail</code> 응답 스키마 불변.</li>
+  <li>화면 대기·DOM 파싱 코드 제거로 약 2,000줄 → 500줄 안팎으로 축소.</li>
+</ul>
+
+<h2>2. 사전 확인된 사실 (2026-12-01 실측)</h2>
+<div class="tablewrap"><table>
+<tr><th>항목</th><th>결과</th></tr>
+<tr><td>토큰 직접 호출</td><td><span class="tag t-ok">가능</span> <code>Authorization: &lt;JWT&gt;</code> 헤더만으로 200 (쿠키 불필요). 건당 약 0.3초</td></tr>
+<tr><td>토큰 수명</td><td>약 2시간 (JWT <code>exp</code>). 로그인 후 <code>localStorage['unimportanceToken_str']</code> 에 저장됨</td></tr>
+<tr><td>로그인</td><td>슬라이더 + RSA 암호화 → <b>브라우저 필요</b>. 기존 슬라이더 드래그 로직 그대로 통과</td></tr>
+<tr><td>사전 검증</td><td><code>check-units</code> — 발급 없음. <code>successUnits</code> / <code>failUnits{msgCode, info}</code> / <code>requestId</code> 반환</td></tr>
+<tr><td>발급</td><td><code>confirm {requestId}</code> — 즉시 <code>orderRef</code>(반납번호)와 유닛 목록 반환</td></tr>
+<tr><td>이력 조회</td><td><code>query-order-list {unitId}</code> — 상태·유효기간(<code>expiryDate</code>)·Depot 포함</td></tr>
+<tr><td>실 발급</td><td>HA DFSU7713645 · FCIU7011645 → <code>PPT07196</code> (KRINC04), 두 유닛 모두 Open 확인</td></tr>
+</table></div>
+
+<h2>3. 기술 스택</h2>
+<ul>
+  <li>Python + Playwright (기존과 동일, 신규 의존성 없음).</li>
+  <li>API 호출: Playwright <code>APIRequestContext</code> (<code>playwright.request.new_context</code>) — Chromium 을 띄우지 않는 HTTP 클라이언트.</li>
+  <li>로그인: 필요할 때만 Chromium 실행 → 슬라이더 로그인 → 토큰 저장 → 즉시 종료.</li>
+</ul>
+
+<h2>4. 폴더 구조 / 변경 파일</h2>
+<div class="tablewrap"><table>
+<tr><th>파일</th><th>변경</th></tr>
+<tr><td><code>scraper/scrapers/flor.py</code></td><td><b>재작성.</b> 화면 조작 헬퍼(el-select, Step 파싱, Status 탭 검색, 펼침 등) 전부 삭제, API 클라이언트로 교체</td></tr>
+<tr><td><code>scraper/test_flor.py</code></td><td>발급 없는 점검 스크립트로 교체 (Status 조회 + 사전 검증까지만)</td></tr>
+<tr><td><code>scraper/test_flor_apply.py</code></td><td>삭제 (옛 화면 기준, 더 이상 유효하지 않음)</td></tr>
+<tr><td><code>FLOR/ANALYSIS.md</code></td><td>§0 추가 완료 (개편 후 구조 · API · 거부 코드)</td></tr>
+<tr><td><code>scraper/routers/query.py</code></td><td>요청 필드 <code>allow_other_prefix</code> 추가 (§8-3)</td></tr>
+<tr><td><code>frontend/lib/lessors.ts</code>, <code>SearchForm.tsx</code>, <code>SingleLookupForm.tsx</code></td><td>FLOR 조회 시 표준 외 prefix 확인 창 (§8-3)</td></tr>
+<tr><td><code>scraper/scrapers/base.py</code>, 그 외 라우터</td><td>변경 없음</td></tr>
+<tr><td><code>scraper/scrapers/flor_depots.py</code></td><td>변경 없음 (정적 Depot 목록 유지. API 로 재수집하는 것은 이번 범위 밖)</td></tr>
+</table></div>
+
+<h2>5. 주요 기능</h2>
+
+<h3>5-1. 세션</h3>
+<ol>
+  <li>세션 파일(<code>/data/flor_session_&lt;SK|HA&gt;.json</code>, 기존 경로·형식 유지)에서 토큰을 읽는다.</li>
+  <li>토큰 만료까지 5분 이상 남았고 <code>auth/user-info</code> 가 200 이면 <b>브라우저 없이 진행</b>.</li>
+  <li>아니면 Chromium 실행 → 슬라이더 로그인 → 세션 파일 저장 → 브라우저 종료.</li>
+  <li>도중에 401 이 오면 1회 재로그인 후 그 호출만 재시도. <b>단 <code>confirm</code> 은 자동 재시도하지 않는다</b>(중복 발급 방지).</li>
+  <li>로그인 실패 시 화면 문구(<code>Incorrect account or password.</code>)를 사유로 전달하고 재시도하지 않는다(계정 잠금 방지).</li>
+</ol>
+
+<h3>5-2. 조회(=발급) 흐름 <code>query()</code></h3>
+<pre>입력 컨테이너
+ ├─ 형식 오류 ───────────────────────────────────────────→ 넘버오류
+ ├─ 표준 prefix 아님 ──→ 확인 창: [취소] → 넘버오류 / [확인] → 아래 흐름 그대로
+ ├─ ① query-order-list (유닛별, 동시 호출)
+ │     Open 행 있음 ─────────────────────────────────────→ 가능 · 기존 번호 채택 (재발급 안 함)
+ │     없음 / Closed / Void ──→ 신규 후보
+ ├─ ② check-units (신규 후보 일괄, 선택 Depot)
+ │     failUnits ──→ msgCode 로 분류 (아래 표)
+ │     successUnits ──→ ③
+ ├─ ③ confirm {requestId}  ⚠ 실 발급
+ │     응답의 orderRef → 유닛별 반납번호
+ └─ ④ query-order-list (발급된 번호) → 유효기간 보강</pre>
+
+<div class="tablewrap"><table>
+<tr><th>msgCode</th><th>의미</th><th>결과 처리</th></tr>
+<tr><td><code>E11</code></td><td>이미 Open 번호 있음</td><td><span class="tag t-ok">가능</span> 문구에서 번호·Depot 추출해 채움, 재발급 안 함 (①에서 대부분 걸러지므로 안전망)</td></tr>
+<tr><td><code>E06</code></td><td>한 요청에 고객이 다른 유닛 혼입</td><td>해당 유닛만 모아 <code>check-units</code> 재실행 (최대 2회 추가). 그래도 실패면 <span class="tag t-bad">불가</span> + 사유 원문</td></tr>
+<tr><td><code>E02</code></td><td>없는 번호</td><td><span class="tag t-warn">넘버오류</span> (결정 필요 — §8)</td></tr>
+<tr><td><code>E14</code> 및 그 외</td><td>계약상 해당 장소 반납 불가 등</td><td><span class="tag t-bad">불가</span> + <code>info</code> 원문을 사유로 표시</td></tr>
+</table></div>
+
+<ul>
+  <li><b>Open CAP</b>: <code>check-units</code> 의 계약별 <code>openCap</code> 을 <code>over_caps</code> 로 채움.</li>
+  <li><b>유효기간</b>: <code>EXPIRY DATE YYYY-MM-DD</code> 형식 유지 (만료일 전용, Order Date 사용 안 함).</li>
+  <li><b>Depot 표시</b>: 코드만 (<code>KRINC04</code>) — 기존과 동일.</li>
+  <li><b>Region → Port</b>: <code>INCHON→KRINC</code>, <code>BUSAN→KRPUS</code>. 기본 Depot 은 인천 <code>KRINC04</code> 유지, 그 외는 Depot 지정 필수(기존과 동일).</li>
+  <li>개선: 예전의 "발급 요청 완료 — 잠시 후 Status 조회" 안내가 사라지고 <b>번호가 즉시</b> 결과표에 들어감.</li>
+</ul>
+
+<h3>5-3. Status 조회 <code>status_detail()</code></h3>
+<ul>
+  <li><code>query-order-list</code> 로 유닛별 조회. 우선순위 Open → Closed → Void.</li>
+  <li>Closed 는 <code>query-order-detail</code> 로 Off Hire Date 를 가져와 <code>OFF HIRE DATE YYYY-MM-DD</code> 표시 (기존과 동일).</li>
+</ul>
+
+<h2>6. 안전장치</h2>
+<div class="card warnbox">
+<ul>
+  <li><b>중복 발급 방지 2중</b>: ① Open 번호 선조회, ② 사이트 자체 차단(E11).</li>
+  <li><b><code>confirm</code> 은 요청당 1회</b>, 실패·타임아웃 시 재시도하지 않고 Status 재조회로 실제 발급 여부를 확인해 보고.</li>
+  <li><code>successUnits</code> 가 입력한 유닛 집합의 부분집합인지 확인 후에만 <code>confirm</code>.</li>
+  <li><b><code>FLOR_DRY_RUN=1</code></b> 환경변수: <code>confirm</code> 을 건너뛰고 "발급 가능(미발급)" 으로 응답 — 로컬 점검·배포 직후 확인용.</li>
+  <li>로그에 토큰·비밀번호 미출력.</li>
+</ul>
+</div>
+
+<h2>7. 작업 순서</h2>
+<ol>
+  <li><code>flor.py</code> 재작성 (세션 → API 클라이언트 → query → status_detail).</li>
+  <li>로컬 점검 (발급 없음, <code>FLOR_DRY_RUN=1</code>):
+    <ul>
+      <li>DFSU7713645 · FCIU7011645 → Open <code>PPT07196</code> 채택되는지</li>
+      <li>DFSU7591613 (타 고객 재임대) · 없는 번호 · 타사 prefix → 각각 불가 / 넘버오류</li>
+      <li>세션 재사용 시 브라우저 미실행, 토큰 삭제 시 재로그인</li>
+      <li>SK 계정 로그인·조회 (SK 로컬 비밀번호도 오래됐을 수 있음 — 실패 시 1회 후 중단하고 보고)</li>
+    </ul>
+  </li>
+  <li>실 발급 1건 검증 — <b>새 컨테이너 번호 필요</b> (§8).</li>
+  <li>문서 정리(<code>ANALYSIS.md</code> 구 섹션 표시), 커밋.</li>
+  <li>Cloud Run 수동 배포 후 대시보드에서 조회 1건 확인 (배포는 승인 후 진행).</li>
+</ol>
+
+<h2>8. 결정 사항 (2026-12-01 확정)</h2>
+<div class="tablewrap"><table>
+<tr><th>#</th><th>항목</th><th>결정</th></tr>
+<tr><td>1</td><td>Florens 에 없는 번호(<code>E02</code>)</td><td><span class="tag t-warn">넘버오류</span> 로 표시</td></tr>
+<tr><td>2</td><td>실 발급 검증</td><td>새 컨테이너 번호를 받아 검증 (번호 제공 예정)</td></tr>
+<tr><td>3</td><td>표준 prefix(DFSU/FSCU/FCIU/FBLU) 가 아닌 번호</td><td><b>무조건 차단하지 않음.</b> 조회 버튼을 누르면 확인 창으로 진행 여부를 묻고, [확인] 이면 Florens 에 그대로 조회, [취소] 면 해당 번호만 넘버오류 처리. 요청 필드 <code>allow_other_prefix</code> 추가 (<code>routers/query.py</code>, 프론트 <code>SearchForm</code> · <code>SingleLookupForm</code> · <code>lib/lessors.ts</code>)</td></tr>
+<tr><td>4</td><td>남은 CAP 표시</td><td>신규 발급 시 <b>Over Caps 칸에 발급 후 잔여 수량</b>, 조회 결과 칸에 <code>잔여 CAP 5/8 (계약번호)</code> 표시. 이미 Open 번호가 있어 채택된 행은 Florens 가 CAP 정보를 주지 않아 비움</td></tr>
+</table></div>
+
+<h2>8-1. 구현·점검 결과 (2026-12-01)</h2>
+<div class="tablewrap"><table>
+<tr><th>점검</th><th>결과</th></tr>
+<tr><td>HA 실제 호출 (점검 모드, 발급 없음)</td><td><span class="tag t-ok">통과</span> Open 번호 채택 · E14 불가 · E02 넘버오류 · 형식 오류 · Status 조회(Closed 의 Off Hire Date 포함). 세션 재사용 시 약 3초, 브라우저 로그인 포함 시 약 19초</td></tr>
+<tr><td>모의 응답 테스트</td><td><span class="tag t-ok">통과</span> 신규 발급 · E06 혼입 재검증 후 2회 발급 · 잔여 CAP 계산 · 유효기간 보강 · confirm 실패 시 재시도 없이 이력 재확인 · 응답 유닛 불일치 시 발급 중단</td></tr>
+<tr><td>실제 신규 발급</td><td><span class="tag t-warn">미검증</span> 새 번호 수령 후 진행</td></tr>
+<tr><td>SK 계정</td><td><span class="tag t-warn">미검증</span> 로컬 <code>SK_FLOR_PW</code> 가 오래된 값 — 1회 시도 후 중단. 운영 자격증명으로는 배포 후 확인</td></tr>
+</table></div>
+
+<h2>9. 위험 요소</h2>
+<div class="tablewrap"><table>
+<tr><th>위험</th><th>대응</th></tr>
+<tr><td>Florens 가 브라우저 아닌 클라이언트를 차단 (현재는 허용)</td><td>같은 API 를 로그인된 브라우저 페이지 안에서 호출하는 방식으로 전환 가능 — 호출 계층을 한 곳에 모아 교체가 쉽도록 작성</td></tr>
+<tr><td>API 규격 변경</td><td><code>code/success</code> 검사 후 예상 밖 응답은 원문 일부를 로그에 남기고 "조회 실패"로 응답</td></tr>
+<tr><td>실패 응답 종류 미수집 (reefer 불가 Depot, CAP 초과 등)</td><td>미지 코드는 <code>info</code> 원문을 그대로 사유에 표시하므로 동작에는 지장 없음. 발견 시 <code>ANALYSIS.md</code> 에 추가</td></tr>
+<tr><td>취소(Void Order)</td><td>이번 범위 밖. 화면에 버튼 존재만 확인</td></tr>
+</table></div>
+
+</main>
+</body>
+</html>

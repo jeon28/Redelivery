@@ -13,6 +13,9 @@ class QueryRequest(BaseModel):
     # FLOR Apply Redelivery: 사용자 명시 depot 옵션 문자열 (현 시점엔 프론트 UI 미구현,
     # 향후 BUSAN/GWANGYANG 등 default 없는 Port에 대해 드롭다운으로 채워질 자리).
     depot: Optional[str] = None
+    # FLOR: 표준 prefix(DFSU/FSCU/FCIU/FBLU)가 아닌 번호도 그대로 조회할지.
+    # 프론트가 사용자에게 확인받은 뒤 true 로 보낸다. 기본은 넘버오류 처리.
+    allow_other_prefix: bool = False
 
 
 class ContainerResult(BaseModel):
@@ -47,6 +50,8 @@ async def query_containers(req: QueryRequest):
         # 지원하지 않는 임대사는 Mock 데이터 반환
         results = _mock_results(req.containers)
     else:
+        if hasattr(scraper, "allow_other_prefix"):
+            scraper.allow_other_prefix = req.allow_other_prefix
         results = await scraper.run(req.containers, req.region, depot=req.depot)
 
     return QueryResponse(results=results)
